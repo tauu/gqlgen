@@ -22,6 +22,7 @@ import (
 type (
 	Websocket struct {
 		Upgrader              websocket.Upgrader
+		OpenFunc              WebsocketOpenFunc
 		InitFunc              WebsocketInitFunc
 		InitTimeout           time.Duration
 		ErrorFunc             WebsocketErrorFunc
@@ -54,13 +55,18 @@ type (
 		receivedPong    bool
 		exec            graphql.GraphExecutor
 		closed          bool
-		headers         http.Header
+		requestHeaders  http.Header
+		responseHeaders http.Header
 
 		initPayload InitPayload
 	}
 
 	WebsocketInitFunc  func(ctx context.Context, initPayload InitPayload) (context.Context, *InitPayload, error)
 	WebsocketErrorFunc func(ctx context.Context, err error)
+
+	// Callback called when websocket is opened, before the connection is upgraded.
+	// The returned headers will be set as response headers during the upgrade.
+	WebsocketOpenFunc func(request *http.Request) (http.Header, error)
 
 	// Callback called when websocket is closed.
 	WebsocketCloseFunc func(ctx context.Context, closeCode int)
@@ -92,8 +98,18 @@ func (t Websocket) Supports(r *http.Request) bool {
 }
 
 func (t Websocket) Do(w http.ResponseWriter, r *http.Request, exec graphql.GraphExecutor) {
+	var responseHeader http.Header
+	if t.OpenFunc != nil {
+		var err error
+		responseHeader, err = t.OpenFunc(r)
+		if err != nil {
+			log.Printf("opening websocket %T rejected: %s", w, err.Error())
+			SendErrorf(w, http.StatusBadRequest, "connection rejected")
+			return
+		}
+	}
 	t.injectGraphQLWSSubprotocols()
-	ws, err := t.Upgrader.Upgrade(w, r, http.Header{})
+	ws, err := t.Upgrader.Upgrade(w, r, responseHeader)
 	if err != nil {
 		log.Printf("unable to upgrade %T to websocket %s: ", w, err.Error())
 		SendErrorf(w, http.StatusBadRequest, "unable to upgrade")
@@ -115,13 +131,14 @@ func (t Websocket) Do(w http.ResponseWriter, r *http.Request, exec graphql.Graph
 	}
 
 	conn := wsConnection{
-		active:    map[string]context.CancelFunc{},
-		conn:      ws,
-		ctx:       r.Context(),
-		exec:      exec,
-		me:        me,
-		headers:   r.Header,
-		Websocket: t,
+		active:          map[string]context.CancelFunc{},
+		conn:            ws,
+		ctx:             r.Context(),
+		exec:            exec,
+		me:              me,
+		requestHeaders:  r.Header,
+		responseHeaders: responseHeader,
+		Websocket:       t,
 	}
 
 	if !conn.init() {
@@ -197,8 +214,9 @@ func (c *wsConnection) init() bool {
 
 		var initAckPayload *InitPayload
 		if c.InitFunc != nil {
+			initCtx := withUpgradeHeaders(c.ctx, c.requestHeaders, c.responseHeaders)
 			var ctx context.Context
-			ctx, initAckPayload, err = c.InitFunc(c.ctx, c.initPayload)
+			ctx, initAckPayload, err = c.InitFunc(initCtx, c.initPayload)
 			if err != nil {
 				c.sendConnectionError("%s", err.Error())
 				c.close(websocket.CloseNormalClosure, "terminated")
@@ -389,7 +407,7 @@ func (c *wsConnection) subscribe(start time.Time, msg *message) {
 		End:   graphql.Now(),
 	}
 
-	params.Headers = c.headers
+	params.Headers = c.requestHeaders
 
 	rc, err := c.exec.CreateOperationContext(ctx, params)
 	if err != nil {
