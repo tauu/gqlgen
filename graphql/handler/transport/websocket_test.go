@@ -231,6 +231,75 @@ func TestWebsocketWithPassedHeaders(t *testing.T) {
 	assert.Equal(t, connectionKeepAliveMsg, msg.Type)
 }
 
+func TestWebsocketOpenFunc(t *testing.T) {
+	t.Run("accept connection if WebsocketOpenFunc is provided and is accepting connection", func(t *testing.T) {
+		h := testserver.New()
+		h.AddTransport(transport.Websocket{
+			OpenFunc: func(ctx context.Context, header http.Header) (context.Context, *transport.OpenPayload, error) {
+				return ctx, nil, nil
+			},
+		})
+		srv := httptest.NewServer(h)
+		defer srv.Close()
+
+		c := wsConnect(srv.URL)
+		defer c.Close()
+
+		require.NoError(t, c.WriteJSON(&operationMessage{Type: connectionInitMsg}))
+
+		assert.Equal(t, connectionAckMsg, readOp(c).Type)
+		assert.Equal(t, connectionKeepAliveMsg, readOp(c).Type)
+	})
+
+	t.Run("reject connection if WebsocketOpenFunc is provided and is rejecting connection", func(t *testing.T) {
+		h := testserver.New()
+		h.AddTransport(transport.Websocket{
+			OpenFunc: func(ctx context.Context, header http.Header) (context.Context, *transport.OpenPayload, error) {
+				return ctx, nil, errors.New("connection rejected")
+			},
+		})
+		srv := httptest.NewServer(h)
+		defer srv.Close()
+
+		c := wsConnect(srv.URL)
+		defer c.Close()
+
+		msg := readOp(c)
+		assert.Equal(t, connectionErrorMsg, msg.Type)
+		assert.JSONEq(t, `{"message":"connection rejected"}`, string(msg.Payload))
+	})
+
+	t.Run("access OpenPayload in InitFunc", func(t *testing.T) {
+		h := testserver.New()
+		type OpenTestKey string
+		key := OpenTestKey("open")
+		h.AddTransport(transport.Websocket{
+			OpenFunc: func(ctx context.Context, header http.Header) (context.Context, *transport.OpenPayload, error) {
+				openPayload := transport.OpenPayload{}
+				openPayload["id"] = "test-1"
+				return context.WithValue(ctx, key, openPayload), &openPayload, nil
+			},
+			InitFunc: func(ctx context.Context, initPayload transport.InitPayload) (context.Context, *transport.InitPayload, error) {
+				assert.NotNil(t, ctx.Value(key))
+				assert.IsType(t, transport.OpenPayload{}, ctx.Value(key))
+				return ctx, nil, nil
+			},
+		})
+		srv := httptest.NewServer(h)
+		defer srv.Close()
+
+		c := wsConnect(srv.URL)
+		defer c.Close()
+
+		assert.Equal(t, connectionOpenMsg, readOp(c).Type)
+
+		require.NoError(t, c.WriteJSON(&operationMessage{Type: connectionInitMsg}))
+
+		assert.Equal(t, connectionAckMsg, readOp(c).Type)
+		assert.Equal(t, connectionKeepAliveMsg, readOp(c).Type)
+	})
+}
+
 func TestWebsocketInitFunc(t *testing.T) {
 	t.Run("accept connection if WebsocketInitFunc is NOT provided", func(t *testing.T) {
 		h := testserver.New()
@@ -606,6 +675,22 @@ func TestWebsocketGraphqltransportwsSubprotocol(t *testing.T) {
 		return h, httptest.NewServer(h)
 	}
 
+	t.Run("server sends open", func(t *testing.T) {
+		_, srv := initialize(transport.Websocket{
+			OpenFunc: func(ctx context.Context, requestHeader http.Header) (context.Context, *transport.OpenPayload, error) {
+				openPayload := transport.OpenPayload{}
+				openPayload["id"] = "test-1"
+				return ctx, &openPayload, nil
+			},
+		})
+		defer srv.Close()
+
+		c := wsConnectWithSubprotocol(srv.URL, graphqltransportwsSubprotocol)
+		defer c.Close()
+
+		assert.Equal(t, graphqltransportwsConnectionOpenMsg, readOp(c).Type)
+	})
+
 	t.Run("server acks init", func(t *testing.T) {
 		_, srv := initialize(transport.Websocket{})
 		defer srv.Close()
@@ -880,6 +965,7 @@ const (
 	errorMsg               = "error"                // Server -> Client
 	completeMsg            = "complete"             // Server -> Client
 	connectionKeepAliveMsg = "ka"                   // Server -> Client
+	connectionOpenMsg      = "connection_open"      // Server -> Client
 )
 
 // copied out from websocket_graphql_transport_ws.go to keep these private
@@ -894,6 +980,7 @@ const (
 	graphqltransportwsCompleteMsg       = "complete"
 	graphqltransportwsPingMsg           = "ping"
 	graphqltransportwsPongMsg           = "pong"
+	graphqltransportwsConnectionOpenMsg = "connection_open"
 )
 
 type operationMessage struct {

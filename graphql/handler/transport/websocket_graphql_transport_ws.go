@@ -19,6 +19,7 @@ const (
 	graphqltransportwsCompleteMsg       = graphqltransportwsMessageType("complete")
 	graphqltransportwsPingMsg           = graphqltransportwsMessageType("ping")
 	graphqltransportwsPongMsg           = graphqltransportwsMessageType("pong")
+	graphqltransportwsConnectionOpenMsg = graphqltransportwsMessageType("connection_open")
 )
 
 var allGraphqltransportwsMessageTypes = []graphqltransportwsMessageType{
@@ -30,6 +31,7 @@ var allGraphqltransportwsMessageTypes = []graphqltransportwsMessageType{
 	graphqltransportwsCompleteMsg,
 	graphqltransportwsPingMsg,
 	graphqltransportwsPongMsg,
+	graphqltransportwsConnectionOpenMsg,
 }
 
 type (
@@ -143,6 +145,8 @@ func (m *graphqltransportwsMessage) fromMessage(msg *message) (err error) {
 		m.Type = graphqltransportwsPingMsg
 	case pongMessageType:
 		m.Type = graphqltransportwsPongMsg
+	case openMessageType:
+		m.Type = graphqltransportwsConnectionOpenMsg
 	}
 
 	return err

@@ -21,6 +21,7 @@ const (
 	graphqlwsErrorMsg               = graphqlwsMessageType("error")
 	graphqlwsCompleteMsg            = graphqlwsMessageType("complete")
 	graphqlwsConnectionKeepAliveMsg = graphqlwsMessageType("ka")
+	graphqlwsConnectionOpenMsg      = graphqlwsMessageType("connection_open")
 )
 
 var allGraphqlwsMessageTypes = []graphqlwsMessageType{
@@ -34,6 +35,7 @@ var allGraphqlwsMessageTypes = []graphqlwsMessageType{
 	graphqlwsErrorMsg,
 	graphqlwsCompleteMsg,
 	graphqlwsConnectionKeepAliveMsg,
+	graphqlwsConnectionOpenMsg,
 }
 
 type (
@@ -165,6 +167,8 @@ func (m *graphqlwsMessage) fromMessage(msg *message) (err error) {
 		m.noOp = true
 	case pongMessageType:
 		m.noOp = true
+	case openMessageType:
+		m.Type = graphqlwsConnectionOpenMsg
 	}
 
 	return err

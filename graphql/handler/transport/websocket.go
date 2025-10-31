@@ -22,6 +22,7 @@ import (
 type (
 	Websocket struct {
 		Upgrader              websocket.Upgrader
+		OpenFunc              WebsocketOpenFunc
 		InitFunc              WebsocketInitFunc
 		InitTimeout           time.Duration
 		ErrorFunc             WebsocketErrorFunc
@@ -61,6 +62,11 @@ type (
 
 	WebsocketInitFunc  func(ctx context.Context, initPayload InitPayload) (context.Context, *InitPayload, error)
 	WebsocketErrorFunc func(ctx context.Context, err error)
+
+	// Callback called immediately after the connection is upgraded before any
+	// messages are handled. This can be used to send information to the client
+	// for initiating the connection.
+	WebsocketOpenFunc func(ctx context.Context, requestHeader http.Header) (context.Context, *OpenPayload, error)
 
 	// Callback called when websocket is closed.
 	WebsocketCloseFunc func(ctx context.Context, closeCode int)
@@ -164,6 +170,24 @@ func (c *wsConnection) nextMessageWithTimeout(timeout time.Duration) (message, e
 func (c *wsConnection) init() bool {
 	var m message
 	var err error
+
+	// If an open function was specified, call it.
+	if c.OpenFunc != nil {
+		ctx, openPayload, err := c.OpenFunc(c.ctx, c.headers)
+		if err != nil {
+			c.sendConnectionError("%s", err.Error())
+			c.close(websocket.CloseNormalClosure, "terminated")
+			return false
+		}
+		if openPayload != nil {
+			openJsonPayload, err := json.Marshal(*openPayload)
+			if err != nil {
+				panic(err)
+			}
+			c.write(&message{t: openMessageType, payload: openJsonPayload})
+		}
+		c.ctx = ctx
+	}
 
 	if c.InitTimeout != 0 {
 		m, err = c.nextMessageWithTimeout(c.InitTimeout)

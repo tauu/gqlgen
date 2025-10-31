@@ -20,6 +20,7 @@ const (
 	errorMessageType
 	pingMessageType
 	pongMessageType
+	openMessageType = 42
 )
 
 var (
@@ -74,6 +75,8 @@ func (t messageType) String() string {
 		text = "ping"
 	case pongMessageType:
 		text = "pong"
+	case openMessageType:
+		text = "connection open"
 	}
 	return text
 }
