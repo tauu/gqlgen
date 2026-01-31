@@ -11,6 +11,21 @@ const (
 // connection.
 type OpenPayload map[string]any
 
+// GetString safely gets a string value from the payload. It returns an empty
+// string if the payload is nil or the value isn't set.
+func (p OpenPayload) GetString(key string) string {
+	if p == nil {
+		return ""
+	}
+
+	if value, ok := p[key]; ok {
+		res, _ := value.(string)
+		return res
+	}
+
+	return ""
+}
+
 func withOpenPayload(ctx context.Context, payload OpenPayload) context.Context {
 	return context.WithValue(ctx, openPayload, payload)
 }
