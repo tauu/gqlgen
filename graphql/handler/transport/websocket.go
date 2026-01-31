@@ -174,70 +174,12 @@ func (c *wsConnection) init() bool {
 	var m message
 	var err error
 
-	// If an open function was specified, call it.
+	// If an opener is defined, use it to handle opening the connection.
 	if c.Opener != nil {
-		ctx, openPayload, err := c.Opener.Challenge(c.ctx, c.headers)
-		if err != nil {
-			c.sendConnectionError("%s", err.Error())
-			c.close(websocket.CloseNormalClosure, "terminated")
-			return false
+		success := c.open()
+		if !success {
+			return success
 		}
-		if openPayload != nil {
-			openJsonPayload, err := json.Marshal(*openPayload)
-			if err != nil {
-				panic(err)
-			}
-			c.write(&message{t: openChallengeMessageType, payload: openJsonPayload})
-
-			// Read the response message.
-			if c.InitTimeout != 0 {
-				m, err = c.nextMessageWithTimeout(c.InitTimeout)
-			} else {
-				m, err = c.me.NextMessage()
-			}
-			if err != nil {
-				if err == errReadTimeout {
-					c.close(websocket.CloseProtocolError, "connection initialisation timeout")
-					return false
-				}
-
-				if err == errInvalidMsg {
-					c.sendConnectionError("invalid json")
-				}
-
-				c.close(websocket.CloseProtocolError, "decoding error")
-				return false
-			}
-			if m.t != openResponseMessageType {
-				c.sendConnectionError("first message after open challenge has to be open response")
-				c.close(websocket.CloseProtocolError, "open handshake incomplete")
-				return false
-			}
-
-			// Call the OpenResponse callback
-			openResponsePayload := make(OpenPayload)
-			if len(m.payload) > 0 {
-				err = json.Unmarshal(m.payload, &openResponsePayload)
-				if err != nil {
-					return false
-				}
-			}
-			ctx, openPayload, err = c.Opener.Response(ctx, openResponsePayload)
-			if err != nil {
-				c.sendConnectionError("%s", err.Error())
-				c.close(websocket.CloseNormalClosure, "terminated")
-				return false
-			}
-			if openPayload != nil {
-				openJsonPayload, err := json.Marshal(*openPayload)
-				if err != nil {
-					panic(err)
-				}
-				c.write(&message{t: openAckMessageType, payload: openJsonPayload})
-			}
-
-		}
-		c.ctx = ctx
 	}
 
 	if c.InitTimeout != 0 {
@@ -300,6 +242,84 @@ func (c *wsConnection) init() bool {
 		c.close(websocket.CloseProtocolError, "unexpected message")
 		return false
 	}
+
+	return true
+}
+
+func (c *wsConnection) open() bool {
+	// If no Opener is defined, abort.
+	if c.Opener == nil {
+		return true
+	}
+
+	// Send the open challenge.
+	var m message
+	ctx, openPayload, err := c.Opener.Challenge(c.ctx, c.headers)
+	if err != nil {
+		c.sendConnectionError("%s", err.Error())
+		c.close(websocket.CloseNormalClosure, "terminated")
+		return false
+	}
+	// If no open payload is returned, there is nothing more to do.
+	if openPayload == nil {
+		return true
+	}
+	// Send the open payload.
+	openJsonPayload, err := json.Marshal(*openPayload)
+	if err != nil {
+		panic(err)
+	}
+	c.write(&message{t: openChallengeMessageType, payload: openJsonPayload})
+
+	// Read the response message.
+	if c.InitTimeout != 0 {
+		m, err = c.nextMessageWithTimeout(c.InitTimeout)
+	} else {
+		m, err = c.me.NextMessage()
+	}
+	if err != nil {
+		if err == errReadTimeout {
+			c.close(websocket.CloseProtocolError, "connection initialisation timeout")
+			return false
+		}
+
+		if err == errInvalidMsg {
+			c.sendConnectionError("invalid json")
+		}
+
+		c.close(websocket.CloseProtocolError, "decoding error")
+		return false
+	}
+	if m.t != openResponseMessageType {
+		c.sendConnectionError("first message after open challenge has to be open response")
+		c.close(websocket.CloseProtocolError, "open handshake incomplete")
+		return false
+	}
+
+	// Call the Response callback
+	openResponsePayload := make(OpenPayload)
+	if len(m.payload) > 0 {
+		err = json.Unmarshal(m.payload, &openResponsePayload)
+		if err != nil {
+			return false
+		}
+	}
+	ctx, openPayload, err = c.Opener.Response(ctx, openResponsePayload)
+	if err != nil {
+		c.sendConnectionError("%s", err.Error())
+		c.close(websocket.CloseNormalClosure, "terminated")
+		return false
+	}
+	// Send the ack payload if returned.
+	if openPayload != nil {
+		openJsonPayload, err := json.Marshal(*openPayload)
+		if err != nil {
+			panic(err)
+		}
+		c.write(&message{t: openAckMessageType, payload: openJsonPayload})
+	}
+
+	c.ctx = ctx
 
 	return true
 }

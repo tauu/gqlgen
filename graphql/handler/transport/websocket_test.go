@@ -245,7 +245,7 @@ func TestWebsocketWithPassedHeaders(t *testing.T) {
 	assert.Equal(t, connectionKeepAliveMsg, msg.Type)
 }
 
-func TestWebsocketOpenFunc(t *testing.T) {
+func TestWebsocketOpener(t *testing.T) {
 	t.Run("accept connection if Opener is provided and is accepting connection", func(t *testing.T) {
 		h := testserver.New()
 		// Define an opener that does not perform any handshake.
