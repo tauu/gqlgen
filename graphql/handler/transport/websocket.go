@@ -22,7 +22,7 @@ import (
 type (
 	Websocket struct {
 		Upgrader              websocket.Upgrader
-		OpenFunc              WebsocketOpenFunc
+		Opener                Opener
 		InitFunc              WebsocketInitFunc
 		InitTimeout           time.Duration
 		ErrorFunc             WebsocketErrorFunc
@@ -63,10 +63,13 @@ type (
 	WebsocketInitFunc  func(ctx context.Context, initPayload InitPayload) (context.Context, *InitPayload, error)
 	WebsocketErrorFunc func(ctx context.Context, err error)
 
-	// Callback called immediately after the connection is upgraded before any
-	// messages are handled. This can be used to send information to the client
-	// for initiating the connection.
-	WebsocketOpenFunc func(ctx context.Context, requestHeader http.Header) (context.Context, *OpenPayload, error)
+	// The Opener callbacks called immediately after the connection is upgraded
+	// and before any messages are handled. This can be used to perform a
+	// handshake before the connection is initialized.
+	Opener interface {
+		Challenge(ctx context.Context, requestHeader http.Header) (context.Context, *OpenPayload, error)
+		Response(ctx context.Context, openPayload OpenPayload) (context.Context, *OpenPayload, error)
+	}
 
 	// Callback called when websocket is closed.
 	WebsocketCloseFunc func(ctx context.Context, closeCode int)
@@ -172,8 +175,8 @@ func (c *wsConnection) init() bool {
 	var err error
 
 	// If an open function was specified, call it.
-	if c.OpenFunc != nil {
-		ctx, openPayload, err := c.OpenFunc(c.ctx, c.headers)
+	if c.Opener != nil {
+		ctx, openPayload, err := c.Opener.Challenge(c.ctx, c.headers)
 		if err != nil {
 			c.sendConnectionError("%s", err.Error())
 			c.close(websocket.CloseNormalClosure, "terminated")
@@ -184,7 +187,55 @@ func (c *wsConnection) init() bool {
 			if err != nil {
 				panic(err)
 			}
-			c.write(&message{t: openMessageType, payload: openJsonPayload})
+			c.write(&message{t: openChallengeMessageType, payload: openJsonPayload})
+
+			// Read the response message.
+			if c.InitTimeout != 0 {
+				m, err = c.nextMessageWithTimeout(c.InitTimeout)
+			} else {
+				m, err = c.me.NextMessage()
+			}
+			if err != nil {
+				if err == errReadTimeout {
+					c.close(websocket.CloseProtocolError, "connection initialisation timeout")
+					return false
+				}
+
+				if err == errInvalidMsg {
+					c.sendConnectionError("invalid json")
+				}
+
+				c.close(websocket.CloseProtocolError, "decoding error")
+				return false
+			}
+			if m.t != openResponseMessageType {
+				c.sendConnectionError("first message after open challenge has to be open response")
+				c.close(websocket.CloseProtocolError, "open handshake incomplete")
+				return false
+			}
+
+			// Call the OpenResponse callback
+			openResponsePayload := make(OpenPayload)
+			if len(m.payload) > 0 {
+				err = json.Unmarshal(m.payload, &openResponsePayload)
+				if err != nil {
+					return false
+				}
+			}
+			ctx, openPayload, err = c.Opener.Response(ctx, openResponsePayload)
+			if err != nil {
+				c.sendConnectionError("%s", err.Error())
+				c.close(websocket.CloseNormalClosure, "terminated")
+				return false
+			}
+			if openPayload != nil {
+				openJsonPayload, err := json.Marshal(*openPayload)
+				if err != nil {
+					panic(err)
+				}
+				c.write(&message{t: openAckMessageType, payload: openJsonPayload})
+			}
+
 		}
 		c.ctx = ctx
 	}

@@ -20,7 +20,9 @@ const (
 	errorMessageType
 	pingMessageType
 	pongMessageType
-	openMessageType = 42
+	openChallengeMessageType = 42
+	openResponseMessageType  = 43
+	openAckMessageType       = 44
 )
 
 var (
@@ -75,8 +77,12 @@ func (t messageType) String() string {
 		text = "ping"
 	case pongMessageType:
 		text = "pong"
-	case openMessageType:
-		text = "connection open"
+	case openChallengeMessageType:
+		text = "open challenge"
+	case openResponseMessageType:
+		text = "open response"
+	case openAckMessageType:
+		text = "open ack"
 	}
 	return text
 }

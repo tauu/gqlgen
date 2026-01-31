@@ -11,17 +11,19 @@ import (
 const (
 	graphqlwsSubprotocol = "graphql-ws"
 
-	graphqlwsConnectionInitMsg      = graphqlwsMessageType("connection_init")
-	graphqlwsConnectionTerminateMsg = graphqlwsMessageType("connection_terminate")
-	graphqlwsStartMsg               = graphqlwsMessageType("start")
-	graphqlwsStopMsg                = graphqlwsMessageType("stop")
-	graphqlwsConnectionAckMsg       = graphqlwsMessageType("connection_ack")
-	graphqlwsConnectionErrorMsg     = graphqlwsMessageType("connection_error")
-	graphqlwsDataMsg                = graphqlwsMessageType("data")
-	graphqlwsErrorMsg               = graphqlwsMessageType("error")
-	graphqlwsCompleteMsg            = graphqlwsMessageType("complete")
-	graphqlwsConnectionKeepAliveMsg = graphqlwsMessageType("ka")
-	graphqlwsConnectionOpenMsg      = graphqlwsMessageType("connection_open")
+	graphqlwsConnectionInitMsg          = graphqlwsMessageType("connection_init")
+	graphqlwsConnectionTerminateMsg     = graphqlwsMessageType("connection_terminate")
+	graphqlwsStartMsg                   = graphqlwsMessageType("start")
+	graphqlwsStopMsg                    = graphqlwsMessageType("stop")
+	graphqlwsConnectionAckMsg           = graphqlwsMessageType("connection_ack")
+	graphqlwsConnectionErrorMsg         = graphqlwsMessageType("connection_error")
+	graphqlwsDataMsg                    = graphqlwsMessageType("data")
+	graphqlwsErrorMsg                   = graphqlwsMessageType("error")
+	graphqlwsCompleteMsg                = graphqlwsMessageType("complete")
+	graphqlwsConnectionKeepAliveMsg     = graphqlwsMessageType("ka")
+	graphqlwsConnectionOpenChallengeMsg = graphqlwsMessageType("connection_open_challenge")
+	graphqlwsConnectionOpenResponseMsg  = graphqlwsMessageType("connection_open_response")
+	graphqlwsConnectionOpenAckMsg       = graphqlwsMessageType("connection_open_ack")
 )
 
 var allGraphqlwsMessageTypes = []graphqlwsMessageType{
@@ -35,7 +37,9 @@ var allGraphqlwsMessageTypes = []graphqlwsMessageType{
 	graphqlwsErrorMsg,
 	graphqlwsCompleteMsg,
 	graphqlwsConnectionKeepAliveMsg,
-	graphqlwsConnectionOpenMsg,
+	graphqlwsConnectionOpenChallengeMsg,
+	graphqlwsConnectionOpenResponseMsg,
+	graphqlwsConnectionOpenAckMsg,
 }
 
 type (
@@ -127,6 +131,12 @@ func (m graphqlwsMessage) toMessage() (message, error) {
 		t = completeMessageType
 	case graphqlwsConnectionKeepAliveMsg:
 		t = keepAliveMessageType
+	case graphqlwsConnectionOpenChallengeMsg:
+		t = openChallengeMessageType
+	case graphqlwsConnectionOpenResponseMsg:
+		t = openResponseMessageType
+	case graphqlwsConnectionOpenAckMsg:
+		t = openAckMessageType
 	}
 
 	return message{
@@ -167,8 +177,12 @@ func (m *graphqlwsMessage) fromMessage(msg *message) (err error) {
 		m.noOp = true
 	case pongMessageType:
 		m.noOp = true
-	case openMessageType:
-		m.Type = graphqlwsConnectionOpenMsg
+	case openChallengeMessageType:
+		m.Type = graphqlwsConnectionOpenChallengeMsg
+	case openResponseMessageType:
+		m.Type = graphqlwsConnectionOpenResponseMsg
+	case openAckMessageType:
+		m.Type = graphqlwsConnectionOpenAckMsg
 	}
 
 	return err

@@ -25,6 +25,20 @@ import (
 
 type ckey string
 
+// websocketOpener is a helper to create an object satisfying the websocket
+// opener interface.
+type websocketOpener struct {
+	challenge func(ctx context.Context, requestHeader http.Header) (context.Context, *transport.OpenPayload, error)
+	response  func(ctx context.Context, response transport.OpenPayload) (context.Context, *transport.OpenPayload, error)
+}
+
+func (wo websocketOpener) Challenge(ctx context.Context, requestHeader http.Header) (context.Context, *transport.OpenPayload, error) {
+	return wo.challenge(ctx, requestHeader)
+}
+func (wo websocketOpener) Response(ctx context.Context, response transport.OpenPayload) (context.Context, *transport.OpenPayload, error) {
+	return wo.response(ctx, response)
+}
+
 func TestWebsocket(t *testing.T) {
 	handler := testserver.New()
 	handler.AddTransport(transport.Websocket{})
@@ -232,12 +246,19 @@ func TestWebsocketWithPassedHeaders(t *testing.T) {
 }
 
 func TestWebsocketOpenFunc(t *testing.T) {
-	t.Run("accept connection if WebsocketOpenFunc is provided and is accepting connection", func(t *testing.T) {
+	t.Run("accept connection if Opener is provided and is accepting connection", func(t *testing.T) {
 		h := testserver.New()
-		h.AddTransport(transport.Websocket{
-			OpenFunc: func(ctx context.Context, header http.Header) (context.Context, *transport.OpenPayload, error) {
+		// Define an opener that does not perform any handshake.
+		opener := websocketOpener{
+			challenge: func(ctx context.Context, requestHeader http.Header) (context.Context, *transport.OpenPayload, error) {
 				return ctx, nil, nil
 			},
+			response: func(ctx context.Context, response transport.OpenPayload) (context.Context, *transport.OpenPayload, error) {
+				return ctx, nil, nil
+			},
+		}
+		h.AddTransport(transport.Websocket{
+			Opener: opener,
 		})
 		srv := httptest.NewServer(h)
 		defer srv.Close()
@@ -251,12 +272,19 @@ func TestWebsocketOpenFunc(t *testing.T) {
 		assert.Equal(t, connectionKeepAliveMsg, readOp(c).Type)
 	})
 
-	t.Run("reject connection if WebsocketOpenFunc is provided and is rejecting connection", func(t *testing.T) {
+	t.Run("reject connection if Opener is provided and is rejecting connection in challenge", func(t *testing.T) {
 		h := testserver.New()
-		h.AddTransport(transport.Websocket{
-			OpenFunc: func(ctx context.Context, header http.Header) (context.Context, *transport.OpenPayload, error) {
+		// Define an opener that reject all connections.
+		opener := websocketOpener{
+			challenge: func(ctx context.Context, requestHeader http.Header) (context.Context, *transport.OpenPayload, error) {
 				return ctx, nil, errors.New("connection rejected")
 			},
+			response: func(ctx context.Context, response transport.OpenPayload) (context.Context, *transport.OpenPayload, error) {
+				return ctx, nil, nil
+			},
+		}
+		h.AddTransport(transport.Websocket{
+			Opener: opener,
 		})
 		srv := httptest.NewServer(h)
 		defer srv.Close()
@@ -269,16 +297,55 @@ func TestWebsocketOpenFunc(t *testing.T) {
 		assert.JSONEq(t, `{"message":"connection rejected"}`, string(msg.Payload))
 	})
 
+	t.Run("reject connection if Opener is provided and is rejecting connection in response", func(t *testing.T) {
+		h := testserver.New()
+		// Define an opener that reject all connections.
+		opener := websocketOpener{
+			challenge: func(ctx context.Context, requestHeader http.Header) (context.Context, *transport.OpenPayload, error) {
+				return ctx, &transport.OpenPayload{}, nil
+			},
+			response: func(ctx context.Context, response transport.OpenPayload) (context.Context, *transport.OpenPayload, error) {
+				return ctx, nil, errors.New("connection rejected")
+			},
+		}
+		h.AddTransport(transport.Websocket{
+			Opener: opener,
+		})
+		srv := httptest.NewServer(h)
+		defer srv.Close()
+
+		c := wsConnect(srv.URL)
+		defer c.Close()
+
+		assert.Equal(t, connectionOpenChallengeMsg, readOp(c).Type)
+		require.NoError(t, c.WriteJSON(&operationMessage{Type: connectionOpenResponseMsg}))
+
+		msg := readOp(c)
+		assert.Equal(t, connectionErrorMsg, msg.Type)
+		assert.JSONEq(t, `{"message":"connection rejected"}`, string(msg.Payload))
+	})
+
 	t.Run("access OpenPayload in InitFunc", func(t *testing.T) {
 		h := testserver.New()
 		type OpenTestKey string
 		key := OpenTestKey("open")
-		h.AddTransport(transport.Websocket{
-			OpenFunc: func(ctx context.Context, header http.Header) (context.Context, *transport.OpenPayload, error) {
+		// Define an opener stores data in the context.
+		opener := websocketOpener{
+			challenge: func(ctx context.Context, requestHeader http.Header) (context.Context, *transport.OpenPayload, error) {
 				openPayload := transport.OpenPayload{}
 				openPayload["id"] = "test-1"
 				return context.WithValue(ctx, key, openPayload), &openPayload, nil
 			},
+			response: func(ctx context.Context, response transport.OpenPayload) (context.Context, *transport.OpenPayload, error) {
+				assert.NotNil(t, ctx.Value(key))
+				assert.IsType(t, transport.OpenPayload{}, ctx.Value(key))
+				ackPayload := transport.OpenPayload{}
+				ackPayload["id"] = "test-1"
+				return ctx, &ackPayload, nil
+			},
+		}
+		h.AddTransport(transport.Websocket{
+			Opener: opener,
 			InitFunc: func(ctx context.Context, initPayload transport.InitPayload) (context.Context, *transport.InitPayload, error) {
 				assert.NotNil(t, ctx.Value(key))
 				assert.IsType(t, transport.OpenPayload{}, ctx.Value(key))
@@ -291,7 +358,10 @@ func TestWebsocketOpenFunc(t *testing.T) {
 		c := wsConnect(srv.URL)
 		defer c.Close()
 
-		assert.Equal(t, connectionOpenMsg, readOp(c).Type)
+		// Connection opener with challenge -> response -> ack flow.
+		assert.Equal(t, connectionOpenChallengeMsg, readOp(c).Type)
+		require.NoError(t, c.WriteJSON(&operationMessage{Type: connectionOpenResponseMsg}))
+		assert.Equal(t, connectionOpenAckMsg, readOp(c).Type)
 
 		require.NoError(t, c.WriteJSON(&operationMessage{Type: connectionInitMsg}))
 
@@ -676,19 +746,26 @@ func TestWebsocketGraphqltransportwsSubprotocol(t *testing.T) {
 	}
 
 	t.Run("server sends open", func(t *testing.T) {
-		_, srv := initialize(transport.Websocket{
-			OpenFunc: func(ctx context.Context, requestHeader http.Header) (context.Context, *transport.OpenPayload, error) {
-				openPayload := transport.OpenPayload{}
-				openPayload["id"] = "test-1"
-				return ctx, &openPayload, nil
+		// Define an opener that sends a generic payload..
+		opener := websocketOpener{
+			challenge: func(ctx context.Context, requestHeader http.Header) (context.Context, *transport.OpenPayload, error) {
+				challengePayload := transport.OpenPayload{}
+				challengePayload["id"] = "test-1"
+				return ctx, &challengePayload, nil
 			},
+			response: func(ctx context.Context, response transport.OpenPayload) (context.Context, *transport.OpenPayload, error) {
+				return ctx, nil, nil
+			},
+		}
+		_, srv := initialize(transport.Websocket{
+			Opener: opener,
 		})
 		defer srv.Close()
 
 		c := wsConnectWithSubprotocol(srv.URL, graphqltransportwsSubprotocol)
 		defer c.Close()
 
-		assert.Equal(t, graphqltransportwsConnectionOpenMsg, readOp(c).Type)
+		assert.Equal(t, graphqltransportwsConnectionOpenChallengeMsg, readOp(c).Type)
 	})
 
 	t.Run("server acks init", func(t *testing.T) {
@@ -955,17 +1032,19 @@ func readOp(conn *websocket.Conn) operationMessage {
 // copied out from websocket_graphqlws.go to keep these private
 
 const (
-	connectionInitMsg      = "connection_init"      // Client -> Server
-	connectionTerminateMsg = "connection_terminate" // Client -> Server
-	startMsg               = "start"                // Client -> Server
-	stopMsg                = "stop"                 // Client -> Server
-	connectionAckMsg       = "connection_ack"       // Server -> Client
-	connectionErrorMsg     = "connection_error"     // Server -> Client
-	dataMsg                = "data"                 // Server -> Client
-	errorMsg               = "error"                // Server -> Client
-	completeMsg            = "complete"             // Server -> Client
-	connectionKeepAliveMsg = "ka"                   // Server -> Client
-	connectionOpenMsg      = "connection_open"      // Server -> Client
+	connectionInitMsg          = "connection_init"           // Client -> Server
+	connectionTerminateMsg     = "connection_terminate"      // Client -> Server
+	startMsg                   = "start"                     // Client -> Server
+	stopMsg                    = "stop"                      // Client -> Server
+	connectionAckMsg           = "connection_ack"            // Server -> Client
+	connectionErrorMsg         = "connection_error"          // Server -> Client
+	dataMsg                    = "data"                      // Server -> Client
+	errorMsg                   = "error"                     // Server -> Client
+	completeMsg                = "complete"                  // Server -> Client
+	connectionKeepAliveMsg     = "ka"                        // Server -> Client
+	connectionOpenChallengeMsg = "connection_open_challenge" // Server -> Client
+	connectionOpenResponseMsg  = "connection_open_response"  // Client -> Server
+	connectionOpenAckMsg       = "connection_open_ack"       // Server -> Client
 )
 
 // copied out from websocket_graphql_transport_ws.go to keep these private
@@ -973,14 +1052,16 @@ const (
 const (
 	graphqltransportwsSubprotocol = "graphql-transport-ws"
 
-	graphqltransportwsConnectionInitMsg = "connection_init"
-	graphqltransportwsConnectionAckMsg  = "connection_ack"
-	graphqltransportwsSubscribeMsg      = "subscribe"
-	graphqltransportwsNextMsg           = "next"
-	graphqltransportwsCompleteMsg       = "complete"
-	graphqltransportwsPingMsg           = "ping"
-	graphqltransportwsPongMsg           = "pong"
-	graphqltransportwsConnectionOpenMsg = "connection_open"
+	graphqltransportwsConnectionInitMsg          = "connection_init"
+	graphqltransportwsConnectionAckMsg           = "connection_ack"
+	graphqltransportwsSubscribeMsg               = "subscribe"
+	graphqltransportwsNextMsg                    = "next"
+	graphqltransportwsCompleteMsg                = "complete"
+	graphqltransportwsPingMsg                    = "ping"
+	graphqltransportwsPongMsg                    = "pong"
+	graphqltransportwsConnectionOpenChallengeMsg = "connection_open_challenge"
+	graphqltransportwsConnectionOpenResponseMsg  = "connection_open_response"
+	graphqltransportwsConnectionOpenAckMsg       = "connection_open_ack"
 )
 
 type operationMessage struct {

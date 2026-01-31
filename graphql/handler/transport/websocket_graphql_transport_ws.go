@@ -11,15 +11,17 @@ import (
 const (
 	graphqltransportwsSubprotocol = "graphql-transport-ws"
 
-	graphqltransportwsConnectionInitMsg = graphqltransportwsMessageType("connection_init")
-	graphqltransportwsConnectionAckMsg  = graphqltransportwsMessageType("connection_ack")
-	graphqltransportwsSubscribeMsg      = graphqltransportwsMessageType("subscribe")
-	graphqltransportwsNextMsg           = graphqltransportwsMessageType("next")
-	graphqltransportwsErrorMsg          = graphqltransportwsMessageType("error")
-	graphqltransportwsCompleteMsg       = graphqltransportwsMessageType("complete")
-	graphqltransportwsPingMsg           = graphqltransportwsMessageType("ping")
-	graphqltransportwsPongMsg           = graphqltransportwsMessageType("pong")
-	graphqltransportwsConnectionOpenMsg = graphqltransportwsMessageType("connection_open")
+	graphqltransportwsConnectionInitMsg          = graphqltransportwsMessageType("connection_init")
+	graphqltransportwsConnectionAckMsg           = graphqltransportwsMessageType("connection_ack")
+	graphqltransportwsSubscribeMsg               = graphqltransportwsMessageType("subscribe")
+	graphqltransportwsNextMsg                    = graphqltransportwsMessageType("next")
+	graphqltransportwsErrorMsg                   = graphqltransportwsMessageType("error")
+	graphqltransportwsCompleteMsg                = graphqltransportwsMessageType("complete")
+	graphqltransportwsPingMsg                    = graphqltransportwsMessageType("ping")
+	graphqltransportwsPongMsg                    = graphqltransportwsMessageType("pong")
+	graphqltransportwsConnectionOpenChallengeMsg = graphqltransportwsMessageType("connection_open_challenge")
+	graphqltransportwsConnectionOpenResponseMsg  = graphqltransportwsMessageType("connection_open_response")
+	graphqltransportwsConnectionOpenAckMsg       = graphqltransportwsMessageType("connection_open_ack")
 )
 
 var allGraphqltransportwsMessageTypes = []graphqltransportwsMessageType{
@@ -31,7 +33,9 @@ var allGraphqltransportwsMessageTypes = []graphqltransportwsMessageType{
 	graphqltransportwsCompleteMsg,
 	graphqltransportwsPingMsg,
 	graphqltransportwsPongMsg,
-	graphqltransportwsConnectionOpenMsg,
+	graphqltransportwsConnectionOpenChallengeMsg,
+	graphqltransportwsConnectionOpenResponseMsg,
+	graphqltransportwsConnectionOpenAckMsg,
 }
 
 type (
@@ -145,8 +149,12 @@ func (m *graphqltransportwsMessage) fromMessage(msg *message) (err error) {
 		m.Type = graphqltransportwsPingMsg
 	case pongMessageType:
 		m.Type = graphqltransportwsPongMsg
-	case openMessageType:
-		m.Type = graphqltransportwsConnectionOpenMsg
+	case openChallengeMessageType:
+		m.Type = graphqltransportwsConnectionOpenChallengeMsg
+	case openResponseMessageType:
+		m.Type = graphqltransportwsConnectionOpenResponseMsg
+	case openAckMessageType:
+		m.Type = graphqltransportwsConnectionOpenAckMsg
 	}
 
 	return err
